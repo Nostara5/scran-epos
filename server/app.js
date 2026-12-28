@@ -15,6 +15,7 @@ import { receiptHtml } from './receipt.js';
 import { mountTracker, trackToken } from './tracker.js';
 import { createSms } from './sms.js';
 import { mountPrinter } from './printer.js';
+import { mountJustEat } from './just-eat.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -436,6 +437,7 @@ export function createApp(db, broadcast = () => {}, reader = { mode: 'manual' },
   mountManagement(app, db, options.management);
   mountPhoneBridge(app, db, { broadcast, ...options.phoneBridge });
   mountPhone(app, db, { broadcast, ...options.phone });
+  mountJustEat(app, db, { broadcast, ...options.justEat });
 
   // Card reader set-up, behind the manager sign-in (mountManagement checks it for everything under /management/api)
   app.get('/management/api/card-reader', async (_req, res) => {

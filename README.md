@@ -125,6 +125,18 @@ till  ⇄ wss …/live/sessions/<id>/attach    (function calls in, results out)
   `Authorization: Bearer <PHONE_API_KEY>` (optional `X-Call-Id`, `X-Caller-Phone`). The older single-purpose routes
   (`/api/phone/store-status`, `menu`, `calculate-order`, …) still work.
 
+## Just Eat orders
+
+`server/just-eat.js` puts a Just Eat order on the till and the kitchen display. **The connection to Just Eat itself isn't
+built yet**: this is the till's half. Admin → **Just Eat test order** sends a pretend one (free, so not in the sales).
+
+- Items are matched to our menu by the code we give Just Eat (`item-<id>`, `option-<id>`), else by name, so they go to the
+  right kitchen screen. Anything we don't recognise still goes to the kitchen under Just Eat's name for it.
+- Prices are what the customer paid on Just Eat. Sold out items or deliveries being off never refuse an order.
+- The same order sent twice is taken once (`orders.external_id`). Pre-orders wait like any scheduled order.
+- Payment method `just_eat`: counted in sales, never in the drawer or card totals. Change or refund it in Just Eat, not on the till.
+- A cancelled order comes off the kitchen screens with the red STOP.
+
 ## Customer display
 
 Open **scran.cafe/till/display.html** on any tablet facing the customer. It shows the basket live as staff
@@ -440,7 +452,7 @@ payment never show).
   collect, with ticket number and first name only (from `/api/board`, which leaves out addresses, phones and delivery
   orders). A chime plays when an order becomes ready; it leaves the board once marked collected.
 - **Who took the order**: tickets show "Taken by Casey" in her colour when the till sends `taken_by` (a staff id).
-- **Just Eat orders** (`source: 'just_eat'`, keyed in on the till) carry an orange JUST EAT badge with the Just Eat
+- **Just Eat orders** (`source: 'just_eat'`) carry an orange JUST EAT badge with the Just Eat
   order number, and are read aloud as "New Just Eat delivery order for …".
 - **Amended orders**: when front of house amends an order, each screen with affected items gets a red
   "Order changed" box on the ticket (e.g. "Large Breakfast: now 2, now "No beans" · − 2 Hash Brown · + 1 Fried Egg"),

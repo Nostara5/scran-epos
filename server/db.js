@@ -400,7 +400,7 @@ const MIGRATIONS = [
   { up(db) {
     if (!db.prepare('PRAGMA table_info(items)').all().some((c) => c.name === 'stock_count')) db.exec('ALTER TABLE items ADD COLUMN stock_count INTEGER');
   } },
-  // 10: where an order came from: NULL = the till, 'ai_telephone' = the AI phone agent (for reports)
+  // 10: where an order came from: NULL = the till, 'ai_telephone' = the AI phone agent, 'just_eat' = Just Eat (for reports)
   { up(db) {
     if (!db.prepare('PRAGMA table_info(orders)').all().some((c) => c.name === 'source')) db.exec('ALTER TABLE orders ADD COLUMN source TEXT');
   } },
@@ -411,6 +411,14 @@ const MIGRATIONS = [
     if (!cols.includes('scheduled_for')) db.exec('ALTER TABLE orders ADD COLUMN scheduled_for TEXT');
     if (!cols.includes('released_at')) db.exec('ALTER TABLE orders ADD COLUMN released_at TEXT');
     db.exec('CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status)');
+  } },
+  // Orders from another service (Just Eat). external_id = its own id for the order, so one sent twice is only taken once;
+  // external_ref = the short number its customers and drivers quote
+  { up(db) {
+    const cols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+    if (!cols.includes('external_id')) db.exec('ALTER TABLE orders ADD COLUMN external_id TEXT');
+    if (!cols.includes('external_ref')) db.exec('ALTER TABLE orders ADD COLUMN external_ref TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_external ON orders(source, external_id) WHERE external_id IS NOT NULL');
   } },
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -763,6 +771,7 @@ export function releaseDueOrders(db, now = new Date()) {
 export function rescheduleOrder(db, id, when, now = new Date()) {
   const o = getOrder(db, id);
   if (!o) return null;
+  if (o.source === 'just_eat') throw new OrderError('Just Eat orders are changed in Just Eat, not on the till');
   if (!['scheduled', 'pending_payment', 'new'].includes(o.status)) throw new OrderError('The kitchen has started this order, so its time can’t be changed');
   const at = checkScheduledFor(db, when, now);
   if (!at) throw new OrderError('Pick a time for the scheduled order');
@@ -863,6 +872,44 @@ export function createOrder(db, input, now = new Date(), { awaitCard = false } =
   return getOrder(db, id);
 }
 
+/**
+ * An order another service has already sold (Just Eat). Unlike createOrder it is never refused for stock, sold out
+ * items, deliveries being off or our own prices: the customer has it confirmed, so the kitchen has to see it.
+ * lines: [{ item (menu row, or { name, station, vat rates } if we don't sell it), qty, unit, notes, mods: [{ id?, group_name, name, price_pence }] }]
+ * payment_method: 'just_eat' (they have the money), 'unpaid' (cash to collect) or 'comp' (a test order, free).
+ */
+export function createExternalOrder(db, input, now = new Date()) {
+  const due = input.scheduled_for ? new Date(input.scheduled_for) : null;
+  const held = !!due && heldBack(db, due.toISOString(), now);
+  const lines = input.lines.map((l) => ({ ...l, total: l.unit * l.qty }));
+  const subtotal = lines.reduce((t, l) => t + l.total, 0);
+  const comp = input.payment_method === 'comp';
+  const discount = comp ? subtotal : Math.min(subtotal, Math.max(0, input.discount_pence || 0));
+  const total = subtotal - discount;
+  const day = londonDay(held ? due : now);
+  const ts = now.toISOString();
+  const status = held ? 'scheduled' : 'new';
+  const id = tx(db, () => {
+    const { n } = db.prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM orders WHERE business_day = ?').get(day);
+    const orderId = Number(db.prepare(`INSERT INTO orders (number, business_day, order_type, source, external_id, external_ref, customer_name, customer_phone,
+      delivery_address, notes, status, payment_method, subtotal_pence, discount_kind, discount_value, discount_pence, discount_reason, total_pence,
+      paid_at, created_at, updated_at, scheduled_for, released_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      n, day, input.order_type, input.source, input.external_id, input.external_ref ?? null, input.customer_name, input.customer_phone ?? null,
+      input.delivery_address ?? null, input.notes ?? null, status, input.payment_method, subtotal,
+      comp ? 'comp' : discount ? 'amount' : null, comp ? 100 : discount || null, discount, discount ? input.discount_reason : null, total,
+      input.payment_method === 'unpaid' ? null : ts, ts, ts, due?.toISOString() ?? null, due && !held ? ts : null).lastInsertRowid);
+    const needs = new Map();
+    for (const l of lines) { insertLine(db, orderId, l, input.order_type); addNeed(needs, l.item.id, l.qty); }
+    applyStock(db, needs);
+    db.prepare('INSERT INTO order_events (order_id, status, at) VALUES (?, ?, ?)').run(orderId, status, ts);
+    if (input.payment_method === 'just_eat' && total > 0) {
+      db.prepare("INSERT INTO order_payments (order_id, method, amount_pence, at) VALUES (?, 'just_eat', ?, ?)").run(orderId, total, ts);
+    }
+    return orderId;
+  });
+  return getOrder(db, id);
+}
+
 export function getOrder(db, id) {
   const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
   if (!o) return null;
@@ -876,12 +923,13 @@ export function getOrder(db, id) {
   const refunds = db.prepare('SELECT * FROM order_refunds WHERE order_id = ? ORDER BY id').all(id).map((r) => ({ ...r, line_ids: r.line_ids ? JSON.parse(r.line_ids) : null }));
   for (const p of payments) {
     p.refunded_pence = refunds.filter((r) => r.payment_id === p.id).reduce((t, r) => t + r.amount_pence, 0);
-    p.refundable_pence = p.amount_pence - p.refunded_pence;
+    // Just Eat holds its own customers' money, so there's never anything for the till to give back
+    p.refundable_pence = p.method === 'just_eat' ? 0 : p.amount_pence - p.refunded_pence;
   }
   return {
     ...o,
     refunds,
-    refundable_pence: paid - (o.refunded_pence || 0),
+    refundable_pence: payments.reduce((t, p) => t + p.refundable_pence, 0),
     amendments,
     last_amended_at: amendments.length ? amendments[amendments.length - 1].at : null,
     loyalty: o.customer_id != null ? orderLoyalty(db, o) : null,
@@ -993,6 +1041,7 @@ const AMENDABLE = ['scheduled', 'new', 'preparing', 'ready'];
 export function amendOrder(db, id, input = {}, now = new Date()) {
   const o = getOrder(db, id);
   if (!o) throw Object.assign(new Error('Not found'), { status: 404 });
+  if (o.source === 'just_eat') throw new OrderError('Just Eat orders are changed in Just Eat, not on the till');
   if (!AMENDABLE.includes(o.status)) throw new OrderError('Only orders in the kitchen can be amended');
   const ts = now.toISOString();
   const live = new Map(o.lines.filter((l) => !l.removed_at).map((l) => [l.id, l]));
@@ -1152,6 +1201,7 @@ export function planRefund(db, id, { amount_pence, payment_id, reason } = {}) {
   if (!o) throw Object.assign(new Error('Not found'), { status: 404 });
   if (!String(reason ?? '').trim()) throw new OrderError('Say why the money is refunded');
   const amount = amount_pence == null ? o.refundable_pence : Number(amount_pence);
+  if (o.refundable_pence <= 0 && o.payment_method === 'just_eat') throw new OrderError('Just Eat took this payment. Refund it in Just Eat.');
   if (o.refundable_pence <= 0) throw new OrderError('Nothing left to refund on this order');
   if (!Number.isInteger(amount) || amount <= 0) throw new OrderError('Enter an amount to refund');
   const pool = payment_id != null ? o.payments.filter((p) => p.id === Number(payment_id)) : [...o.payments].reverse();
@@ -1502,7 +1552,7 @@ export function dayReport(db, day = londonDay()) {
   for (const p of pays) if (p.status !== 'cancelled') takings[p.method] = (takings[p.method] || 0) + p.amount_pence;
   // Refund still due on voided orders (paid, voided, not yet given back)
   const refunds = {};
-  for (const p of pays) if (p.status === 'cancelled') refunds[p.method] = (refunds[p.method] || 0) + p.amount_pence;
+  for (const p of pays) if (p.status === 'cancelled' && p.method !== 'just_eat') refunds[p.method] = (refunds[p.method] || 0) + p.amount_pence;
   const voidRefunded = db.prepare(`SELECT r.method, SUM(r.amount_pence) AS pence FROM order_refunds r JOIN orders o ON o.id = r.order_id
     WHERE o.business_day = ? AND o.status = 'cancelled' GROUP BY r.method`).all(day);
   for (const r of voidRefunded) { refunds[r.method] = (refunds[r.method] || 0) - r.pence; if (refunds[r.method] <= 0) delete refunds[r.method]; }

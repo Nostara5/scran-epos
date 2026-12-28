@@ -91,7 +91,7 @@ export function receiptText(o, settings, width = 48) {
   }
   out.push(rule);
   for (const p of o.payments || []) {
-    const name = p.method === 'card' ? `Card${p.card_brand ? ` ${p.card_brand}` : ''}${p.card_last4 ? ` ...${p.card_last4}` : ''}` : 'Cash';
+    const name = p.method === 'card' ? `Card${p.card_brand ? ` ${p.card_brand}` : ''}${p.card_last4 ? ` ...${p.card_last4}` : ''}` : p.method === 'just_eat' ? 'Just Eat' : 'Cash';
     out.push(...lr(name, gbp(p.amount_pence), w));
     if (p.method === 'cash' && p.cash_tendered_pence != null && p.cash_tendered_pence > p.amount_pence) {
       out.push(...lr('  Tendered', gbp(p.cash_tendered_pence), w), ...lr('  Change', gbp(p.cash_tendered_pence - p.amount_pence), w));
