@@ -35,8 +35,8 @@ export function createApp(db, broadcast = () => {}, reader = { mode: 'manual' },
   // The paired SumUp Solo is remembered in the database (set from the management site)
   const savedReader = () => { try { return JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'sumup_reader_id'").get()?.value ?? 'null'); } catch { return null; } };
   if (reader.mode === 'sumup' && !reader.readerId) reader.readerId = savedReader();
-  // The phone line's webhook is signed over its exact bytes, so keep them (server/phone-bridge.js)
-  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if (req.url.startsWith('/api/phone/openai/')) req.rawBody = Buffer.from(buf); } }));
+  // The phone line's and Just Eat's webhooks are signed over their exact bytes, so keep them
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if (/^\/api\/(phone\/openai|just-eat\/webhook)\//.test(req.url)) req.rawBody = Buffer.from(buf); } }));
   // Taking, amending or voiding an order can change stock counts (9 cheesecakes → 8): tell every till when it does
   app.use('/api/orders', (req, res, next) => {
     if (req.method === 'GET') return next();

@@ -211,7 +211,7 @@ function stationScreen(station) {
 const screenName = (id) => state.config.screens.find((s) => s.id === id)?.name || id;
 const onScreen = (line, sc = state.screen) => sc === 'all' || !state.config.default || screenOf(line) === sc;
 // Items taken off by an amendment (removed_at) are shown struck through but never count as work
-const visibleLines = (o, sc) => o.lines.filter((l) => !l.removed_at && onScreen(l, sc));
+const visibleLines = (o, sc) => o.lines.filter((l) => !l.removed_at && l.station !== 'none' && onScreen(l, sc));
 const removedLines = (o, sc) => o.lines.filter((l) => l.removed_at && onScreen(l, sc));
 
 // ---------- Amended orders ----------
@@ -333,7 +333,7 @@ function claimHtml(o) {
 
 function ticketHtml(o) {
   const lines = visibleLines(o);
-  const others = o.lines.filter((l) => !onScreen(l));
+  const others = o.lines.filter((l) => l.station !== 'none' && !onScreen(l));
   const e = elapsed(o);
   const info = [
     o.table_ref && `Table ${esc(o.table_ref)}`,
@@ -662,7 +662,7 @@ function orderSpeech(order, lines) {
   const who = order.customer_name ? ` for ${sayable(order.customer_name)}` : '';
   const via = order.source === 'just_eat' ? 'Just Eat ' : '';
   const when = order.scheduled_for ? ` It's wanted for ${clock(order.scheduled_for)}.` : '';
-  return `New ${order.scheduled_for ? 'scheduled ' : ''}${via}${SPOKEN_TYPE[order.order_type] || sayable(order.order_type)} order${who}.${when} ${items.join(' ')}`;
+  return `New ${order.scheduled_for && order.source !== 'just_eat' ? 'scheduled ' : ''}${via}${SPOKEN_TYPE[order.order_type] || sayable(order.order_type)} order${who}.${when} ${items.join(' ')}`;
 }
 let voice;
 function pickVoice() {

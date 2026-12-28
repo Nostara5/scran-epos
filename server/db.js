@@ -877,10 +877,11 @@ export function createOrder(db, input, now = new Date(), { awaitCard = false } =
  * items, deliveries being off or our own prices: the customer has it confirmed, so the kitchen has to see it.
  * lines: [{ item (menu row, or { name, station, vat rates } if we don't sell it), qty, unit, notes, mods: [{ id?, group_name, name, price_pence }] }]
  * payment_method: 'just_eat' (they have the money), 'unpaid' (cash to collect) or 'comp' (a test order, free).
+ * scheduled_for: when it's wanted. It waits for that like any scheduled order, unless asap: then the kitchen gets it now.
  */
 export function createExternalOrder(db, input, now = new Date()) {
   const due = input.scheduled_for ? new Date(input.scheduled_for) : null;
-  const held = !!due && heldBack(db, due.toISOString(), now);
+  const held = !!due && !input.asap && heldBack(db, due.toISOString(), now);
   const lines = input.lines.map((l) => ({ ...l, total: l.unit * l.qty }));
   const subtotal = lines.reduce((t, l) => t + l.total, 0);
   const comp = input.payment_method === 'comp';

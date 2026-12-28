@@ -127,9 +127,17 @@ till  ⇄ wss …/live/sessions/<id>/attach    (function calls in, results out)
 
 ## Just Eat orders
 
-`server/just-eat.js` puts a Just Eat order on the till and the kitchen display. **The connection to Just Eat itself isn't
-built yet**: this is the till's half. Admin → **Just Eat test order** sends a pretend one (free, so not in the sales).
+`server/just-eat.js` puts Just Eat orders on the till and the kitchen display, through Just Eat's
+[JET Connect API](https://uk.api.just-eat.io/docs/jetconnect/index.html). Built to their published format, **not yet tried
+against Just Eat itself**, which needs them to connect the shop. Admin → **Just Eat test order** sends a pretend one (free, so not
+in the sales).
 
+- **Setup**: agree a key and a signing secret with Just Eat, put them in `.env` as `JUST_EAT_KEY` and `JUST_EAT_SECRET`
+  (either or both; with neither, orders are refused), and give Just Eat `<till address>/api/just-eat/webhook/order` and
+  `.../webhook/cancel`. The proxy has to let `/till/api/just-eat/webhook/*` past the café password, and nothing else under `just-eat`.
+- If the till can't take an order, Just Eat shows it on its own tablet to key in, so keep that switched on.
+- When Just Eat's driver collects, it sends the order when it's time to start cooking.
+- Not built: sending our menu or sold out items to Just Eat, driver updates.
 - Items are matched to our menu by the code we give Just Eat (`item-<id>`, `option-<id>`), else by name, so they go to the
   right kitchen screen. Anything we don't recognise still goes to the kitchen under Just Eat's name for it.
 - Prices are what the customer paid on Just Eat. Sold out items or deliveries being off never refuse an order.

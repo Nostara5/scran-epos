@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import { openDb, importMenu, getMenu, updateSettings, setItemSoldOut, setItemStock, amendOrder, planRefund, dayReport, releaseDueOrders, recordPayment } from '../server/db.js';
 import { kdsOrders, initKds } from '../server/kds.js';
 import { receiptHtml } from '../server/receipt.js';
 import { createApp } from '../server/app.js';
-import { takeJustEatOrder, cancelJustEatOrder } from '../server/just-eat.js';
+import { takeJustEatOrder, cancelJustEatOrder, fromJetConnect } from '../server/just-eat.js';
 
 const seed = JSON.parse(readFileSync(new URL('../data/menu.seed.json', import.meta.url)));
 function fresh() { const db = openDb(':memory:'); importMenu(db, seed); initKds(db); return db; }
@@ -107,4 +108,96 @@ test('Admin’s test order reaches every screen and is free', async () => {
     assert.deepEqual(sent.map(([t]) => t), ['order.created']);
     assert.equal(kdsOrders(db)[0].source, 'just_eat');
   } finally { server.close(); }
+});
+
+// ---------- JET Connect: Just Eat's own examples, from its published API description ----------
+
+const examples = JSON.parse(readFileSync(new URL('./fixtures/jet-connect-orders.json', import.meta.url)));
+const sign = (body, secret) => `HMAC-SHA256 t=1673428038618,signature=${createHmac('sha256', secret).update(body).digest('base64')}`;
+
+async function withTill(options, fn) {
+  const db = fresh(); const sent = [];
+  const server = createApp(db, (type, data) => sent.push([type, data]), undefined, { justEat: options }).listen(0);
+  const post = async (path, body, headers = {}) => {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/just-eat/webhook/${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } });
+    return { status: r.status, body: await r.json() };
+  };
+  try { await fn({ db, sent, post }); } finally { server.close(); }
+}
+
+test('Just Eat’s driver collects: promotion item included, no masked details, their discount', () => {
+  const o = fromJetConnect(examples['Delivery by partner']);
+  assert.deepEqual([o.id, o.ref, o.type, o.paid, o.asap], ['38bbeb45-f520-4438-a44f-0fcdbb29e166', '22721763', 'delivery', true, true]);
+  assert.deepEqual([o.customer_name, o.customer_phone, o.address], ['', '', '']);
+  assert.deepEqual(o.items.map((i) => i.name), ['Cheeseburger', 'Crispy Chicken Twist']);
+  const db = fresh();
+  const { order } = takeJustEatOrder(db, o, new Date(1606780145000));
+  assert.equal(order.customer_name, 'Just Eat');
+  assert.equal(order.total_pence, 1700 + 100); // the promotion's item is free
+  assert.equal(order.status, 'new');
+});
+
+test('we deliver it: address, phone, and cash to collect including the delivery fee', () => {
+  const db = fresh();
+  const { order } = takeJustEatOrder(db, fromJetConnect(examples['Delivery by restaurant']), new Date(1606780145000));
+  assert.equal(order.delivery_address, '1234 Spicy Street, Winnipeg, R3B 0P4');
+  assert.equal(order.customer_phone, '555-113-0000');
+  assert.match(order.notes, /blue house/);
+  assert.equal(order.payment_method, 'unpaid');
+  assert.equal(order.remaining_pence, 500 + 240);
+  // The fee is on the bill but isn't something to cook
+  assert.deepEqual(kdsOrders(db)[0].lines.map((l) => [l.name, l.done]), [['Cheesy Pasta', false], ['Delivery', true]]);
+});
+
+test('customer collects: name, phone and code, and the time they are coming', () => {
+  const db = fresh();
+  const { order } = takeJustEatOrder(db, fromJetConnect(examples['Pick-up']), new Date(1606780145000));
+  assert.deepEqual([order.order_type, order.customer_name, order.payment_method], ['collection', 'John Doe', 'just_eat']);
+  assert.match(order.notes, /extra cheese to the pizza.*Phone code 1234567890/);
+  assert.equal(order.scheduled_for, new Date(1606780980000).toISOString());
+  assert.equal(order.status, 'new'); // 14 minutes away
+});
+
+test('an as-soon-as-possible order goes straight to the kitchen even if delivery is an hour off', () => {
+  const b = { ...examples['Delivery by restaurant'], deliver_at: '1606783745', extras: { asap: 'true' } };
+  assert.equal(takeJustEatOrder(fresh(), fromJetConnect(b), new Date(1606780145000)).order.status, 'new');
+  assert.equal(takeJustEatOrder(fresh(), fromJetConnect({ ...b, extras: {} }), new Date(1606780145000)).order.status, 'scheduled');
+});
+
+test('the same item listed twice is one line of 2', () => {
+  const b = examples['Pick-up'];
+  assert.deepEqual(fromJetConnect({ ...b, items: [b.items[0], b.items[0]] }).items.map((i) => i.quantity), [2]);
+});
+
+test('webhook: order in, answered with our id, cancelled later', async () => {
+  await withTill({ key: 'k1', secret: 's1' }, async ({ db, sent, post }) => {
+    const b = examples['Pick-up'];
+    const auth = (x) => ({ authorization: 'k1', 'x-jet-connect-hash': sign(JSON.stringify(x), 's1') });
+    const r = await post('order', b, auth(b));
+    assert.equal(r.status, 200);
+    assert.equal(r.body.OrderId, String(kdsOrders(db)[0]?.id ?? db.prepare('SELECT id FROM orders').get().id));
+    assert.equal((await post('order', b, auth(b))).body.OrderId, r.body.OrderId); // a retry
+    assert.deepEqual(sent.map(([t]) => t), ['order.created']);
+    const c = { orderID: b.id, reason: { code: 'custCancelledMadeMistake' }, happenedAt: '2022-08-15T10:12:56.371917Z' };
+    const x = await post('cancel', c, auth(c));
+    assert.deepEqual([x.status, x.body], [200, c]);
+    assert.equal(sent.at(-1)[1].void_reason, 'Just Eat: customer made a mistake');
+    const never = { ...c, orderID: 'nope' };
+    assert.equal((await post('cancel', never, auth(never))).status, 200);
+    const bad = { id: 'x' };
+    assert.equal((await post('order', bad, auth(bad))).status, 400); // Just Eat's tablet takes over
+  });
+});
+
+test('webhook: closed to everyone but Just Eat', async () => {
+  const b = examples['Pick-up'], good = sign(JSON.stringify(b), 's1');
+  await withTill({ key: '', secret: '' }, async ({ post }) => assert.equal((await post('order', b)).status, 503));
+  await withTill({ key: 'k1', secret: 's1' }, async ({ db, post }) => {
+    for (const h of [{}, { authorization: 'k1' }, { 'x-jet-connect-hash': good }, { authorization: 'k2', 'x-jet-connect-hash': good }, { authorization: 'k1', 'x-jet-connect-hash': sign('other', 's1') }]) {
+      assert.equal((await post('order', b, h)).status, 401);
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM orders').get().n, 0);
+  });
+  // Just Eat's own worked example of the signature
+  assert.match(sign('example', 'key'), /signature=FGwot7AqiDIthEv6TippJm35DaRpRac5NSLd\/wSp9go=$/);
 });
