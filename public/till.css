@@ -490,3 +490,4 @@ dialog.sheet.narrow { width: min(380px, 94vw); }
 .status.scheduled { background: #0e7c86; }
 .due { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #0e7c86; color: #fff; font-weight: 700; font-size: 13px; }
 .sched-note { color: #5fc9d2; }
+.je { padding: 2px 9px; border-radius: 999px; font-weight: 800; font-size: 12px; background: #ff8000; color: #111; }

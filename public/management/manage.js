@@ -9,7 +9,7 @@
   const short = (p) => { const v = (p || 0) / 100; return v >= 1000 ? `£${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : `£${Math.round(v)}`; };
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   const TYPE = { eat_in: 'Eat in', takeaway: 'Takeaway', collection: 'Collection', delivery: 'Delivery' };
-  const METHOD = { card: 'Card', cash: 'Cash', split: 'Split', comp: 'Comp', unpaid: 'Pay later' };
+  const METHOD = { card: 'Card', cash: 'Cash', split: 'Split', comp: 'Comp', unpaid: 'Pay later', just_eat: 'Just Eat' };
   const HOW = { square: 'back to card (Square)', sumup: 'back to card (SumUp)', cash: 'cash from till', card_machine: 'on the card machine' };
   const STATUS = { new: 'New', preparing: 'Preparing', ready: 'Ready', collected: 'Done', cancelled: 'Voided' };
 

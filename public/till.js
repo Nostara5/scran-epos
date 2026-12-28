@@ -1611,13 +1611,14 @@ function renderOrders() {
       <div class="num">${o.number}</div>
       <div>
         <span class="status ${o.status}">${STATUS_LABEL[o.status] || o.status}</span>
+        ${o.source === 'just_eat' ? `<span class="je">JUST EAT${o.external_ref ? ' #' + esc(o.external_ref) : ''}</span>` : ''}
         ${o.scheduled_for ? `<span class="due">For ${esc(dueText(o.scheduled_for))}</span>` : ''}
         ${staffById(o.taken_by) ? `<span class="staff-chip" style="--c:${esc(staffById(o.taken_by).colour || '')}">${esc(staffById(o.taken_by).name)}</span>` : ''}
         ${o.table_ref ? `<span class="grp">Table ${esc(o.table_ref)}</span>` : ''}
         ${o.group_id != null ? `<span class="grp">Linked: ${state.orders.filter((x) => x.group_id === o.group_id && x.id !== o.id).map((x) => '#' + x.number).join(' ')}</span>` : ''}
-        <span class="meta">${new Date(o.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })} · ${TYPE_LABEL[o.order_type]}${o.customer_name ? ' · ' + esc(o.customer_name) : ''} · ${gbp(o.total_pence)} ${o.payment_method}</span>
+        <span class="meta">${new Date(o.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })} · ${TYPE_LABEL[o.order_type]}${o.customer_name ? ' · ' + esc(o.customer_name) : ''} · ${gbp(o.total_pence)} ${o.payment_method === 'just_eat' ? 'paid on Just Eat' : o.payment_method}</span>
         ${o.status === 'scheduled' ? `<div class="meta sched-note">Goes to the kitchen ${esc(dueText(new Date(Date.parse(o.scheduled_for) - leadMins() * 60000).toISOString()))}</div>` : ''}
-        ${o.order_type === 'delivery' ? `<div class="addr">${esc(o.delivery_address)} · ${esc(ukPhone(o.customer_phone))}</div>` : ''}
+        ${o.order_type === 'delivery' ? `<div class="addr">${[o.delivery_address, o.customer_phone && ukPhone(o.customer_phone)].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
         ${o.discount_pence ? `<div class="meta">${o.discount_kind === 'comp' ? 'Comped' : 'Discount −' + gbp(o.discount_pence)} · ${esc(o.discount_reason || '')}</div>` : ''}
         ${o.loyalty_reward_pence ? `<div class="meta">Loyalty reward −${gbp(o.loyalty_reward_pence)}</div>` : ''}
         ${o.payments && o.payments.length > 1 ? `<div class="meta">Paid ${o.payments.map((p) => gbp(p.amount_pence) + ' ' + p.method).join(', ')}</div>` : ''}
@@ -1631,9 +1632,9 @@ function renderOrders() {
       <div class="acts">
         ${NEXT[o.status] ? `<button data-o="${o.id}" data-s="${NEXT[o.status]}">${NEXT_LABEL[o.status]}</button>` : ''}
         ${o.status === 'scheduled' ? `<button data-release="${o.id}">Send to kitchen now</button>` : ''}
-        ${o.scheduled_for && ['scheduled', 'pending_payment', 'new'].includes(o.status) ? `<button data-resched="${o.id}">Change time</button>` : ''}
+        ${o.source !== 'just_eat' && o.scheduled_for && ['scheduled', 'pending_payment', 'new'].includes(o.status) ? `<button data-resched="${o.id}">Change time</button>` : ''}
         ${o.remaining_pence > 0 && o.status !== 'cancelled' ? `<button data-pay-order="${o.id}">Take ${o.status === 'pending_payment' ? 'payment' : gbp(o.remaining_pence)}</button>` : ''}
-        ${AMENDABLE.includes(o.status) && isToday() ? `<button data-amend-order="${o.id}">Amend</button>` : ''}
+        ${AMENDABLE.includes(o.status) && isToday() && o.source !== 'just_eat' ? `<button data-amend-order="${o.id}">Amend</button>` : ''}
         ${o.status === 'pending_payment' && !o.paid_pence ? `<button data-comp-order="${o.id}">Comp</button>` : ''}
         ${o.refundable_pence > 0 ? `<button data-refund-order="${o.id}">Refund</button>` : ''}
         ${o.status !== 'pending_payment' ? `<button data-print="${o.id}">Print</button><button data-receipt="${o.id}">Receipt</button>` : ''}
@@ -2223,6 +2224,9 @@ $('#cashBody').addEventListener('click', async (e) => {
 $('#adminBtn').onclick = () => $('#adminDialog').showModal();
 $('#adminClose').onclick = () => $('#adminDialog').close();
 $('#adminDialog').addEventListener('click', (e) => { if (e.target.closest('.admin-opt')) $('#adminDialog').close(); }, true);
+$('#justEatTest').onclick = async () => {
+  try { const o = await api('api/just-eat/test', { method: 'POST', body: '{}' }); toast(`Test order ${o.number} sent to the kitchen screen`); } catch (err) { toast(err.message); }
+};
 $('#adminZ').onclick = async () => { await $('#cashBtn').onclick(); $('#cashHistory').click(); };
 
 // Reset popular items (manager passcode): Popular starts counting again from now
@@ -2340,7 +2344,7 @@ async function drawReceipt(o, settings, { test = false } = {}) {
     row('TOTAL', pounds(o.total_pence), 44, 800, 0, 10);
     dashed(6);
     for (const p of o.payments || []) {
-      const name = p.method === 'card' ? `Card${p.card_brand ? ` ${p.card_brand[0] + p.card_brand.slice(1).toLowerCase()}` : ''}${p.card_last4 ? ` ···· ${p.card_last4}` : ''}` : 'Cash';
+      const name = p.method === 'card' ? `Card${p.card_brand ? ` ${p.card_brand[0] + p.card_brand.slice(1).toLowerCase()}` : ''}${p.card_last4 ? ` ···· ${p.card_last4}` : ''}` : p.method === 'just_eat' ? 'Just Eat' : 'Cash';
       row(name, pounds(p.amount_pence), 26, 700, 0, 2);
       if (p.method === 'cash' && p.cash_tendered_pence != null && p.cash_tendered_pence > p.amount_pence) {
         row('Cash given', pounds(p.cash_tendered_pence), 24, 500, 20, 2);

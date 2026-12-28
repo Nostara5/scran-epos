@@ -55,7 +55,7 @@ export function receiptHtml(o, settings) {
   </table>
   <hr>
   <table>
-    ${o.payments.map((p) => row(p.method === 'card' ? `Card${p.card_brand ? ` ${esc(p.card_brand)}` : ''}${p.card_last4 ? ` ···${esc(p.card_last4)}` : ''}` : 'Cash', gbp(p.amount_pence))
+    ${o.payments.map((p) => row(p.method === 'card' ? `Card${p.card_brand ? ` ${esc(p.card_brand)}` : ''}${p.card_last4 ? ` ···${esc(p.card_last4)}` : ''}` : p.method === 'just_eat' ? 'Just Eat' : 'Cash', gbp(p.amount_pence))
       + (p.method === 'cash' && p.cash_tendered_pence != null && p.cash_tendered_pence > p.amount_pence ? row('<span class="sub">Tendered / change</span>', `${gbp(p.cash_tendered_pence)} / ${gbp(p.cash_tendered_pence - p.amount_pence)}`) : '')).join('')}
     ${!o.payments.length ? row(o.payment_method === 'comp' ? 'Complimentary' : o.payment_method === 'unpaid' ? 'To pay' : esc(o.payment_method), gbp(o.total_pence)) : ''}
     ${o.refunds.map((r) => row(`Refund (${esc(r.method)})`, gbp(-r.amount_pence))).join('')}
