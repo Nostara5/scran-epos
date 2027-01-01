@@ -2,6 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { pictureFor } from './pictures.js';
 
 // pending_payment: waiting on the card reader; the kitchen never sees these
 // scheduled: booked for a later time (scheduled_for); held off the kitchen screens until SCHEDULE_LEAD before it's due
@@ -500,7 +501,7 @@ export function getMenu(db) {
     categories: categories.map((c) => ({
       id: c.id, name: c.name, colour: c.colour,
       items: items.filter((i) => i.category_id === c.id).map((i) => ({
-        id: i.id, name: i.name, description: i.description, subgroup: i.subgroup || null,
+        id: i.id, name: i.name, description: i.description, picture: pictureFor(i.name), subgroup: i.subgroup || null,
         price_pence: i.price_pence, station: i.station, sold_out: !!i.sold_out, stock_count: i.stock_count ?? null, vat_rate_bp: i.vat_rate_bp, takeaway_vat_rate_bp: i.takeaway_vat_rate_bp,
         modifier_groups: (itemGroups.get(i.id) || []).map((gid) => groupMap.get(gid)).filter(Boolean),
       })),

@@ -387,6 +387,14 @@ When adding a new item from the hold menu, list its types one per line (e.g. Mon
 
 Press and hold a category on the left for a moment, then drag it up or down and let go. The new order is saved on the server (`PUT /api/categories/order` with `{ ids }`) and every till updates straight away. Search and Popular always stay at the top, and a quick swipe still just scrolls the list.
 
+## Item pictures
+Each menu item has a picture on its till button, from `public/items/<item name>.webp` (256px, see-through). They match by
+the item's name (`server/pictures.js`), so a new or renamed item without one just gets a plain button. To add one, drop the
+file in with the item's name in lower case and dashes, e.g. `bacon-sandwich.webp`.
+
+Anyone can switch them off for themselves: choose your name under **On till**, then **Admin → Item pictures**. It's saved with
+the person, not the tablet, so it follows them to any till and back on again. With nobody chosen, pictures show.
+
 ## Search
 
 The **🔍 Search** button at the top of the categories finds any item by typing part of its name or category ("bac sand" finds Bacon Sandwich). Enter adds the top result. With nothing typed, it shows the last 12 items picked from a search on this till, newest first, with a Clear link. Recent searches are kept on the till itself (browser storage), not on the server.

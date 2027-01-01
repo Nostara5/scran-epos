@@ -92,6 +92,20 @@ export function setStaff(db, list) {
   return staff;
 }
 
+/** The team as the screens see it: pictures = whether that person wants item pictures on the till's buttons. */
+export function teamWithSettings(db) {
+  const off = new Set(getConfig(db, 'pictures_off', []));
+  return getStaff(db).map((p) => ({ ...p, pictures: !off.has(p.id) }));
+}
+export function setStaffPictures(db, staffId, on) {
+  if (!getStaff(db).some((p) => p.id === staffId)) throw new OrderError('Unknown staff member');
+  if (typeof on !== 'boolean') throw new OrderError('Say whether pictures are on or off');
+  const off = new Set(getConfig(db, 'pictures_off', []));
+  if (on) off.delete(staffId); else off.add(staffId);
+  putConfig(db, 'pictures_off', [...off]);
+  return teamWithSettings(db);
+}
+
 /** Who is working today, per screen: { screenId: [staffId] }. Starts empty each morning. */
 export const getShift = (db, day = londonDay()) => getConfig(db, `shift:${day}`, {});
 
@@ -244,10 +258,17 @@ export function mountKds(app, db, broadcast = () => {}) {
     broadcast('kds.screens', screens);
     res.json(screens);
   });
-  app.get('/api/kds/staff', (_req, res) => res.json(getStaff(db)));
+  app.get('/api/kds/staff', (_req, res) => res.json(teamWithSettings(db)));
   // [{ id?, name, colour? }] replaces the whole team
   app.put('/api/kds/staff', (req, res) => {
-    const staff = setStaff(db, req.body);
+    setStaff(db, req.body);
+    const staff = teamWithSettings(db);
+    broadcast('kds.staff', staff);
+    res.json(staff);
+  });
+  // { on: true | false } item pictures on the till's buttons while this person is on the till
+  app.put('/api/kds/staff/:id/pictures', (req, res) => {
+    const staff = setStaffPictures(db, req.params.id, req.body?.on);
     broadcast('kds.staff', staff);
     res.json(staff);
   });
