@@ -34,7 +34,7 @@ const customerPanel = readFileSync('scripts/preview/customer-panel.js', 'utf8').
 const shim = `
 (() => {
   const MENU = ${JSON.stringify(menu)};
-  const STAFF = ${JSON.stringify(DEFAULT_STAFF)};
+  const TEAM = ${JSON.stringify(DEFAULT_STAFF)};
   const PREVIEW_PASS = ${JSON.stringify(PASS)};
   const orders = []; const listeners = new Set(); let popFrom = new Set();
   const items = new Map(MENU.categories.flatMap(c => c.items).map(i => [i.id, i]));
@@ -431,8 +431,8 @@ const shim = `
     }
     if (url === '/api/categories/order' && method === 'PUT') { const by = new Map(MENU.categories.map(c => [c.id, c])); MENU.categories = body.ids.map(id => by.get(id)); setTimeout(() => emit('menu.updated', MENU)); return json(MENU); }
     if (url === '/api/tables' && method === 'GET') return json(TABLES);
-    if (url === '/api/kds/staff') return json(STAFF);
-    { const m = url.match(/^\\/api\\/kds\\/staff\\/([^/]+)\\/pictures$/); if (m) { STAFF.find(p => p.id === m[1]).pictures = body.on; return json(STAFF); } }
+    if (url === '/api/kds/staff') return json(TEAM);
+    { const m = url.match(/^\\/api\\/kds\\/staff\\/([^/]+)\\/pictures$/); if (m) { TEAM.find(p => p.id === m[1]).pictures = body.on; return json(TEAM); } }
     if (url === '/api/tables' && method === 'PUT') { TABLES = body.map(t => ({ ...t, label: String(t.label).trim() })); setTimeout(() => emit('tables.updated', TABLES)); return json(TABLES); }
     if ((m = url.match(/^\\/api\\/orders\\/(\\d+)\\/link$/))) {
       const o = orders.find(x => x.id === Number(m[1]));
