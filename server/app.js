@@ -43,6 +43,7 @@ export function createApp(db, broadcast = () => {}, reader = { mode: 'manual' },
     res.on('finish', () => { if (stockSignature(db) !== before) broadcast('menu.updated', getMenu(db)); });
     next();
   });
+  app.use('/items', express.static(join(root, 'public', 'items'), { maxAge: '30d', immutable: true })); // addresses change with the picture (server/pictures.js)
   app.use(express.static(join(root, 'public')));
   // The management site's logo, kept under /management so it never depends on other routes on scran.cafe
   app.use('/management/brand', express.static(join(root, 'public', 'brand')));

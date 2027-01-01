@@ -129,7 +129,7 @@ function connect() {
   ws.onmessage = (e) => {
     const { type, data } = JSON.parse(e.data);
     if (type === 'menu.updated') { state.menu = data; renderCats(); renderItems(); }
-    if (type === 'kds.staff') { state.staff = data; renderWho(); renderOrders(); }
+    if (type === 'kds.staff') { state.staff = data; renderWho(); renderOrders(); if (state.menu) renderItems(); }
     if (type === 'tables.updated') { state.tables = data; if ($('#floorDialog').open && !floor.edit) renderFloor(); }
     if (type === 'cash.updated' && $('#cashDialog').open && !Object.keys(cash.counts).length) loadCash().catch(() => {});
     if (type === 'phone.transfer') toast(`Phone: a caller is being put through to you${data?.reason ? ` (${String(data.reason).replace(/_/g, ' ')})` : ''}${data?.summary ? `: ${data.summary}` : ''}`);
@@ -194,7 +194,7 @@ function renderSearch() {
     $('#items').innerHTML = `<div class="search-bar"><input id="itemSearch" type="search" placeholder="Search the menu, e.g. bacon" autocomplete="off" enterkeyhint="search" value="${esc(search.q)}"><button type="button" class="ghost" id="searchClear" aria-label="Clear search">✕</button></div><div class="search-results" id="searchResults"></div>`;
   }
   const cat = searchCat();
-  const tile = (i) => `<button class="item ${i.sold_out ? 'out' : ''}" data-item="${i.id}" style="--c:${esc(i.colour || '')}"><span class="name">${esc(i.name)}</span><span class="p">${gbp(i.price_pence)}<small class="cat-tag">${esc(i.category)}</small></span></button>`;
+  const tile = (i) => `<button class="item ${i.sold_out ? 'out' : ''}" data-item="${i.id}" style="--c:${esc(i.colour || '')}">${nameTag(i, `<small class="cat-tag">${esc(i.category)}</small>`)}<span class="p">${gbp(i.price_pence)}</span>${pic(i)}</button>`;
   $('#searchResults').innerHTML = cat.recent
     ? (cat.items.length ? `<p class="meta search-head">Recently searched for${search.recent.length ? ' <button type="button" class="link" id="searchForget">Clear</button>' : ''}</p>${cat.items.map(tile).join('')}` : '<p class="meta search-head">Type to find any item on the menu. Items you pick from a search show here next time.</p>')
     : (cat.items.length ? cat.items.map(tile).join('') : `<p class="meta search-head">Nothing on the menu matches “${esc(search.q)}”.</p>`);
@@ -205,14 +205,20 @@ $('#items').addEventListener('keydown', (e) => {
   if (e.target.id === 'itemSearch' && e.key === 'Enter') { const first = $('#searchResults [data-item]'); if (first && search.q.trim()) first.click(); }
 });
 
+// Item pictures (server/pictures.js). Each member of staff can switch them off for themselves in Admin.
+const picturesOn = () => staffById(state.takenBy)?.pictures !== false;
+const pic = (i) => (i.picture && picturesOn() ? `<img class="pic" src="${esc(i.picture)}" alt="" draggable="false">` : '');
+const nameTag = (i, extra = '') => `<span class="name${i.name.length > 24 ? ' long' : ''}">${esc(i.name)}${extra}</span>`;
+
 function currentCat() { return state.catId === 'search' ? searchCat() : state.catId === 'popular' ? popularCat() : state.menu.categories.find((c) => c.id === state.catId); }
 function renderItems() {
   if (itemHold?.active) return; // don't redraw under a finger that's dragging (it redraws on letting go)
   $('#items').classList.toggle('searching', state.catId === 'search');
+  $('#items').classList.toggle('pics', picturesOn());
   if (state.catId === 'search') return renderSearch();
   const cat = currentCat();
   const popular = cat?.id === 'popular';
-  const tile = (i, n) => `<button class="item ${i.sold_out ? 'out' : ''} ${!popular && i.subgroup ? 'in-sub' : ''}" data-item="${i.id}" data-sub="${popular ? '' : esc(i.subgroup || '')}" style="--c:${esc(i.colour || cat.colour || '')}">${popular ? `<span class="rank" title="Ordered ${i.ordered} in the last 4 weeks">${n + 1}</span>` : ''}<span class="name">${esc(i.name)}</span><span class="p">${gbp(i.price_pence)}${i.stock_count != null && !i.sold_out ? `<small class="left ${i.stock_count <= 3 ? 'low' : ''}">${i.stock_count} left</small>` : ''}</span></button>`;
+  const tile = (i, n) => `<button class="item ${i.sold_out ? 'out' : ''} ${!popular && i.subgroup ? 'in-sub' : ''}" data-item="${i.id}" data-sub="${popular ? '' : esc(i.subgroup || '')}" style="--c:${esc(i.colour || cat.colour || '')}">${popular ? `<span class="rank" title="Ordered ${i.ordered} in the last 4 weeks">${n + 1}</span>` : ''}${nameTag(i)}<span class="p">${gbp(i.price_pence)}${i.stock_count != null && !i.sold_out ? `<small class="left ${i.stock_count <= 3 ? 'low' : ''}">${i.stock_count} left</small>` : ''}</span>${pic(i)}</button>`;
   let body;
   if (popular) body = (cat?.items || []).map(tile).join('');
   else {
@@ -1249,6 +1255,7 @@ function renderWho() {
   const p = staffById(state.takenBy);
   $('#whoName').textContent = p ? p.name : 'choose';
   $('#whoBtn').classList.toggle('unset', !p);
+  $('#picsState').textContent = p ? `${p.pictures === false ? 'Off' : 'On'} for ${p.name}. Tap to turn ${p.pictures === false ? 'on' : 'off'}; nobody else's till changes` : 'Choose who is on the till first, then turn them on or off for that person';
   $('#whoList').innerHTML = state.staff.map((s) =>
     `<button type="button" data-staff="${esc(s.id)}" class="${s.id === state.takenBy ? 'on' : ''}" style="--c:${esc(s.colour || '')}">${esc(s.name)}</button>`).join('');
 }
@@ -1258,7 +1265,7 @@ $('#whoList').addEventListener('click', (e) => {
   const b = e.target.closest('[data-staff]'); if (!b) return;
   state.takenBy = b.dataset.staff;
   try { localStorage.setItem('scran.takenBy', state.takenBy); } catch {}
-  renderWho(); $('#whoDialog').close();
+  renderWho(); renderItems(); $('#whoDialog').close();
   if (whoThenPay) { whoThenPay = false; $('#payBtn').click(); }
 });
 
@@ -2225,6 +2232,17 @@ $('#adminClose').onclick = () => $('#adminDialog').close();
 $('#adminDialog').addEventListener('click', (e) => { if (e.target.closest('.admin-opt')) $('#adminDialog').close(); }, true);
 $('#adminZ').onclick = async () => { await $('#cashBtn').onclick(); $('#cashHistory').click(); };
 
+// Item pictures on or off for whoever is on the till. It's saved with the person, so it follows them to any till.
+$('#picsBtn').onclick = async () => {
+  const p = staffById(state.takenBy);
+  if (!p) { $('#whoBtn').click(); return; }
+  try {
+    state.staff = await api(`api/kds/staff/${encodeURIComponent(p.id)}/pictures`, { method: 'PUT', body: JSON.stringify({ on: p.pictures === false }) });
+    renderWho(); renderItems();
+    toast(`Item pictures ${picturesOn() ? 'on' : 'off'} for ${p.name}`);
+  } catch (err) { toast(err.message); }
+};
+
 // Reset popular items (manager passcode): Popular starts counting again from now
 $('#popReset').onclick = () => withPasscode(async () => {
   try {
@@ -2696,7 +2714,7 @@ const tick = () => { $('#clock').textContent = new Date().toLocaleTimeString('en
 tick(); setInterval(tick, 10_000);
 
 renderBasket();
-api('api/kds/staff').then((st) => { state.staff = st; renderWho(); renderOrders(); }).catch(() => {});
+api('api/kds/staff').then((st) => { state.staff = st; renderWho(); renderOrders(); if (state.menu) renderItems(); }).catch(() => {});
 api('api/tables').then((t) => { state.tables = t; }).catch(() => {});
 api('api/config').then((c) => {
   if (c.loyalty) state.loyalty = c.loyalty;

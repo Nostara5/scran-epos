@@ -9,6 +9,8 @@ const out = process.argv[2] || 'dist/preview.html';
 const db = openDb(':memory:');
 importMenu(db, JSON.parse(readFileSync('data/menu.seed.json', 'utf8')));
 const menu = getMenu(db);
+// One file with no server, so each item's picture goes inside it
+for (const i of menu.categories.flatMap((c) => c.items)) if (i.picture) i.picture = `data:image/webp;base64,${readFileSync('public/' + i.picture.split('?')[0]).toString('base64')}`;
 const tables = getTables(db);
 // The real passcode is not in this public repo: set PREVIEW_PASSCODE when building. Without it the demo code is 0000.
 const PASS = process.env.PREVIEW_PASSCODE || '0000';
@@ -32,6 +34,7 @@ const customerPanel = readFileSync('scripts/preview/customer-panel.js', 'utf8').
 const shim = `
 (() => {
   const MENU = ${JSON.stringify(menu)};
+  const STAFF = ${JSON.stringify(DEFAULT_STAFF)};
   const PREVIEW_PASS = ${JSON.stringify(PASS)};
   const orders = []; const listeners = new Set(); let popFrom = new Set();
   const items = new Map(MENU.categories.flatMap(c => c.items).map(i => [i.id, i]));
@@ -428,7 +431,8 @@ const shim = `
     }
     if (url === '/api/categories/order' && method === 'PUT') { const by = new Map(MENU.categories.map(c => [c.id, c])); MENU.categories = body.ids.map(id => by.get(id)); setTimeout(() => emit('menu.updated', MENU)); return json(MENU); }
     if (url === '/api/tables' && method === 'GET') return json(TABLES);
-    if (url === '/api/kds/staff') return json(${JSON.stringify(DEFAULT_STAFF)});
+    if (url === '/api/kds/staff') return json(STAFF);
+    { const m = url.match(/^\\/api\\/kds\\/staff\\/([^/]+)\\/pictures$/); if (m) { STAFF.find(p => p.id === m[1]).pictures = body.on; return json(STAFF); } }
     if (url === '/api/tables' && method === 'PUT') { TABLES = body.map(t => ({ ...t, label: String(t.label).trim() })); setTimeout(() => emit('tables.updated', TABLES)); return json(TABLES); }
     if ((m = url.match(/^\\/api\\/orders\\/(\\d+)\\/link$/))) {
       const o = orders.find(x => x.id === Number(m[1]));
